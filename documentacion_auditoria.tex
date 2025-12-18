@@ -1,0 +1,371 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[spanish]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\geometry{margin=2.5cm}
+\onehalfspacing
+
+\lstset{
+    language=PHP,
+    basicstyle=\small\ttfamily,
+    numbers=left,
+    numberstyle=\tiny,
+    stepnumber=1,
+    numbersep=5pt,
+    backgroundcolor=\color{lightgray},
+    showspaces=false,
+    showstringspaces=false,
+    frame=single,
+    captionpos=b
+}
+
+\lstnewenvironment{phpcode}{\lstset{language=PHP,basicstyle=\small\ttfamily}}{}
+\lstnewenvironment{htmlcode}{\lstset{language=HTML,basicstyle=\small\ttfamily}}{}
+\lstnewenvironment{jscode}{\lstset{language=JavaScript,basicstyle=\small\ttfamily}}{}
+\lstnewenvironment{csscode}{\lstset{language=CSS,basicstyle=\small\ttfamily}}{}
+
+\begin{document}
+
+\begin{titlepage}
+    \begin{center}
+        \vspace*{2cm}
+        
+        {\LARGE \textbf{Sistema de Evidencias Fotográficas}}
+        
+        \vspace{2cm}
+        
+        {\Large \textbf{Documentación Técnica para Auditoría}}
+        
+        \vspace{3cm}
+        
+        \textbf{Tecnologías utilizadas:}\\
+        PHP 7.4+\\
+        MySQL 5.7+\\
+        HTML5\\
+        CSS3\\
+        JavaScript (ES6)\\
+        Bootstrap 5.3.0\\
+        Font Awesome 6.1.1\\
+        Lightbox2 2.11.3
+        
+        \vspace{2cm}
+        
+        \textbf{Fecha de generación:}\\
+        18 de Diciembre de 2024
+        
+    \end{center}
+\end{titlepage}
+
+\tableofcontents
+
+\newpage
+
+\section{Alcance del Documento}
+
+Esta documentación técnica abarca el análisis del sistema de gestión de evidencias fotográficas, incluyendo todos los componentes backend desarrollados en PHP, las interfaces frontend construidas con HTML/CSS/JavaScript, la estructura de base de datos MySQL, y los mecanismos de gestión de archivos. La cobertura incluye módulos administrativos, interfaces de inspector, y herramientas de mantenimiento del sistema.
+
+\section{Descripción General del Sistema}
+
+El sistema implementa una aplicación web monolítica para la gestión centralizada de evidencias fotográficas relacionadas con órdenes de trabajo. La arquitectura sigue un patrón controlador-vista donde cada archivo PHP actúa como controlador independiente. El flujo principal inicia en la página de inicio que redirige a módulos diferenciados para administradores e inspectores. Los administradores gestionan órdenes de trabajo, inspectores y evidencias mediante interfaces CRUD con validación. Los inspectores acceden a funcionalidades de subida de evidencias mediante formularios web responsivos. El sistema almacena metadatos en MySQL y archivos físicos en sistema de archivos local.
+
+\section{Estructura del Proyecto}
+
+El proyecto utiliza una estructura plana sin directorios modulares, con todos los archivos ubicados en el directorio raíz. Los archivos PHP principales se organizan funcionalmente: archivos de configuración (config.php), página de inicio (index.php), módulos administrativos (admin_*.php), interfaces de inspector (inspector.php, inspector_ver.php), y utilidades de sistema (descargar.php, zip.php). Los recursos estáticos incluyen logo corporativo (logo.png) y directorio de uploads para almacenamiento de imágenes. La aplicación carece de archivos CSS o JavaScript independientes, implementando todo el estilo embebido en cada vista.
+
+\section{Componentes Backend (PHP)}
+
+\subsection{config.php}
+
+Archivo centralizado de configuración de base de datos y funciones auxiliares. Establece conexión MySQL mediante mysqli con charset UTF-8. Implementa función limpiarDato() para sanitización de entrada mediante real_escape_string. Define función esAdmin() para verificación de sesión administrativa. Inicia sesión PHP automáticamente.
+
+\begin{phpcode}
+$conn = new mysqli($servername, $username, $password, $dbname);
+$conn->set_charset("utf8");
+
+function limpiarDato($conn, $dato) {
+    return $conn->real_escape_string(trim($dato));
+}
+\end{phpcode}
+
+\subsection{index.php}
+
+Controlador principal de enrutamiento y página de inicio. Presenta interfaz de selección de modo de acceso mediante enlaces a módulos diferenciados. Implementa navegación hacia administrador, inspector, y sistema externo. Incluye estilos embebidos para diseño responsivo con Bootstrap.
+
+\begin{htmlcode}
+<div class="d-grid gap-3 col-12 mx-auto">
+    <a href="admin_login.php" class="btn btn-primary btn-lg">
+        <i class="fas fa-user-shield me-2"></i>Administrador
+    </a>
+    <a href="inspector.php" class="btn btn-success btn-lg">
+        <i class="fas fa-camera me-2"></i>Inspector
+    </a>
+</div>
+\end{htmlcode}
+
+\subsection{admin_login.php}
+
+Módulo de autenticación administrativa con validación de contraseña hardcodeada. Verifica sesión activa mediante esAdmin() y redirecciona a panel principal. Implementa formulario de acceso con validación POST y almacenamiento de sesión administrativa.
+
+\begin{phpcode}
+if ($password === "qualitymasterkey25") {
+    $_SESSION['es_admin'] = true;
+    header("Location: admin_panel.php");
+    exit;
+}
+\end{phpcode}
+
+\subsection{admin_panel.php}
+
+Panel administrativo principal con dashboard estadístico y navegación a módulos. Calcula estadísticas agregadas de órdenes de trabajo, inspectores y evidencias. Muestra uso de almacenamiento mediante recorrido de archivos físicos. Implementa cierre de sesión y control de acceso.
+
+\begin{phpcode}
+$stats = [
+    'ots' => $conn->query("SELECT COUNT(*) as total FROM ordenes_trabajo")->fetch_assoc()['total'],
+    'inspectores' => $conn->query("SELECT COUNT(*) as total FROM inspectores")->fetch_assoc()['total'],
+    'evidencias' => $conn->query("SELECT COUNT(*) as total FROM evidencias")->fetch_assoc()['total']
+];
+\end{phpcode}
+
+\subsection{admin_ordenes.php}
+
+Módulo CRUD completo para gestión de órdenes de trabajo. Implementa validación para prevenir eliminación de OTs con evidencias asociadas. Utiliza prepared statements para operaciones de base de datos. Presenta interfaz tabular con modales para agregar/editar registros.
+
+\begin{phpcode}
+$query = "SELECT COUNT(*) as total FROM evidencias WHERE id_ot = ?";
+$stmt = $conn->prepare($query);
+$stmt->bind_param("i", $id);
+$stmt->execute();
+$result = $stmt->get_result();
+$total_evidencias = $result->fetch_assoc()['total'];
+\end{phpcode}
+
+\subsection{admin_inspectores.php}
+
+Gestión CRUD de inspectores con conteo de evidencias por inspector. Implementa restricción de eliminación para inspectores con evidencias asociadas. Consulta agregada para mostrar total de evidencias por inspector mediante subconsulta.
+
+\begin{phpcode}
+$query = "SELECT i.*, (SELECT COUNT(*) FROM evidencias WHERE id_inspector = i.id) as total_evidencias FROM inspectores i ORDER BY i.nombre";
+$result = $conn->query($query);
+\end{phpcode}
+
+\subsection{admin_evidencias.php}
+
+Módulo avanzado de visualización y gestión de evidencias con funcionalidades de filtrado y paginación. Implementa sistema de filtros por OT, inspector y área mediante parámetros GET. Utiliza paginación con LIMIT y OFFSET para navegación de resultados.
+
+\begin{phpcode}
+$query = "SELECT e.*, o.numero_ot, i.nombre as nombre_inspector 
+          FROM evidencias e 
+          JOIN ordenes_trabajo o ON e.id_ot = o.id 
+          JOIN inspectores i ON e.id_inspector = i.id 
+          ORDER BY e.fecha_subida DESC 
+          LIMIT ? OFFSET ?";
+$stmt = $conn->prepare($query);
+$stmt->bind_param($types, ...$params);
+\end{phpcode}
+
+\subsection{admin_depuracion.php}
+
+Herramienta de mantenimiento para eliminación masiva de evidencias con generación de backups ZIP. Implementa función generarZIP() que utiliza ZipArchive para crear archivos comprimidos. Elimina registros de base de datos y archivos físicos de forma coordinada.
+
+\begin{phpcode}
+$zip = new ZipArchive();
+if ($zip->open($zip_filepath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+    return false;
+}
+
+$zip->addFile($row['ruta_foto'], $nombre_archivo);
+$zip->close();
+\end{phpcode}
+
+\subsection{inspector.php}
+
+Interfaz de subida de evidencias para inspectores con validación de archivos. Procesa múltiples imágenes mediante estructura de arrays de \$_FILES. Implementa validación de tipo y tamaño de archivos con extensiones permitidas JPG/PNG. Genera nombres únicos para archivos y guarda metadatos en base de datos.
+
+\begin{phpcode}
+$extensiones_permitidas = array('jpg', 'jpeg', 'png');
+$archivo_extension = strtolower(pathinfo($archivo_nombre, PATHINFO_EXTENSION));
+
+if (!in_array($archivo_extension, $extensiones_permitidas)) {
+    $errores[] = "Archivo '$archivo_nombre': Tipo no permitido.";
+    continue;
+}
+\end{phpcode}
+
+\subsection{inspector_ver.php}
+
+Vista no administrativa para inspección de evidencias con funcionalidades similares a módulo administrativo. Implementa sistema de filtros y paginación idéntico a admin_evidencias.php. Proporciona interfaz read-only para inspectores sin privilegios administrativos.
+
+\begin{phpcode}
+$where_clauses = array();
+if ($filtro_ot > 0) {
+    $where_clauses[] = "e.id_ot = ?";
+    $params[] = $filtro_ot;
+    $types .= 'i';
+}
+$where_sql = "WHERE " . implode(" AND ", $where_clauses);
+\end{phpcode}
+
+\subsection{descargar.php}
+
+Módulo de descarga de archivos ZIP para backups del sistema. Utiliza ZipArchive para generar archivos comprimidos organizados por área. Proporciona funcionalidad de descarga directa mediante headers HTTP.
+
+\section{Componentes Frontend (Vistas HTML / PHP)}
+
+\subsection{Vista de Inicio}
+
+Interfaz principal de enrutamiento con tarjetas de navegación Bootstrap. Presenta logo corporativo, botones diferenciados por rol, y diseño responsivo centrado. Implementa iconografía Font Awesome y esquema de colores por funcionalidad.
+
+\begin{htmlcode}
+<div class="card">
+    <div class="card-body text-center">
+        <h1 class="card-title">Sistema de Evidencias Fotográficas</h1>
+        <p class="card-text">Seleccione modo de acceso:</p>
+    </div>
+</div>
+\end{htmlcode}
+
+\subsection{Vistas Administrativas}
+
+Interfaces de administración construidas con Bootstrap 5. Implementan tablas responsivas, modales para formularios, y sistemas de filtrado. Utilizan badges para estados y contadores, alertas para mensajes de sistema, y navegación breadcrumb.
+
+\begin{htmlcode}
+<table class="table table-striped table-hover">
+    <thead>
+        <tr>
+            <th>Número OT</th>
+            <th>Descripción</th>
+            <th>Estado</th>
+            <th>Fecha Creación</th>
+        </tr>
+    </thead>
+</table>
+\end{htmlcode}
+
+\subsection{Vistas de Evidencias}
+
+Galerías de imágenes con vista en tarjetas Bootstrap y funcionalidad Lightbox. Implementan lazy loading, paginación, y filtros dinámicos. Utilizan componentes de imagen con manejo hover y visualización expandida.
+
+\begin{htmlcode}
+<div class="evidence-card">
+    <img src="<?php echo $ruta_imagen; ?>" class="evidence-img" data-lightbox="evidence">
+    <div class="card-body">
+        <span class="badge bg-primary"><?php echo $area; ?></span>
+    </div>
+</div>
+\end{htmlcode}
+
+\subsection{Formularios de Subida}
+
+Interfaces de upload con previsualización de imágenes y validación frontend. Implementan drag-and-drop, progreso de upload, y validación de tipo de archivo. Utilizan componentes de entrada de archivos múltiples con feedback visual.
+
+\begin{htmlcode}
+<input type="file" class="form-control" id="fotos" name="fotos[]" multiple accept="image/jpeg,image/png">
+<label for="fotos" class="form-label">Seleccionar evidencias fotográficas</label>
+\end{htmlcode}
+
+\section{Componentes JavaScript}
+
+El sistema implementa JavaScript embebido para funcionalidades interactivas. Scripts de inicialización de modales Bootstrap, carga dinámica de datos en formularios de edición, y manejo de eventos de interfaz de usuario.
+
+\subsection{Script de Modales}
+
+Manejo dinámico de modales de edición mediante event listeners. Carga datos de registros seleccionados en campos de formulario mediante atributos data-*. Implementa populación automática de campos de edición.
+
+\begin{jscode}
+modalEditar.addEventListener('show.bs.modal', function(event) {
+    const button = event.relatedTarget;
+    const id = button.getAttribute('data-id');
+    const numeroOt = button.getAttribute('data-numero-ot');
+    
+    const modalId = modalEditar.querySelector('#edit_id');
+    modalId.value = id;
+});
+\end{jscode}
+
+\subsection{Validación Frontend}
+
+Validación de formularios mediante atributos HTML5 y manejo de eventos JavaScript. Implementa confirmación de acciones destructivas mediante confirm() nativo del navegador. Gestiona navegación y estado de interfaz.
+
+\begin{jscode}
+function confirm('¿Está seguro de eliminar esta orden de trabajo?');
+document.addEventListener('DOMContentLoaded', function() {
+    // Inicialización de componentes
+});
+\end{jscode}
+
+\section{Componentes de Estilo (CSS)}
+
+El sistema utiliza CSS embebido en cada vista PHP con frameworks CDN externos. Implementa estilos personalizados para componentes específicos del sistema manteniendo consistencia visual con Bootstrap.
+
+\subsection{Estilos Globales}
+
+Configuración base de tipografía, espaciado y colores del sistema. Define variables de color, configuración de containers, y estilos de layout responsivo. Establece jerarquía visual mediante clases utilitarias.
+
+\begin{csscode}
+body {
+    padding-top: 20px;
+    background-color: #f8f9fa;
+}
+
+.logo-container {
+    text-align: center;
+    margin-bottom: 20px;
+}
+\end{csscode}
+
+\subsection{Componentes Administrativos}
+
+Estilos específicos para interfaces administrativas con enfoque en tablas de datos. Implementa cards para organización de contenido, botones con iconografía diferenciada, y sistemas de alerta visual. Define estilos para dashboard y navegación administrativa.
+
+\begin{csscode}
+.admin-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.btn-admin {
+    padding: 15px;
+    margin-bottom: 15px;
+    text-align: left;
+}
+\end{csscode}
+
+\subsection{Componentes de Evidencias}
+
+Estilos para galerías de imágenes con efectos hover y transiciones. Implementa grid responsivo para layouts de tarjetas, efectos de transformación para interactividad, y configuración de imágenes con object-fit para consistencia visual.
+
+\begin{csscode}
+.evidence-img {
+    width: 100%;
+    height: 150px;
+    object-fit: cover;
+    border-radius: 5px;
+    transition: opacity 0.3s;
+}
+
+.evidence-card:hover {
+    transform: translateY(-5px);
+}
+\end{csscode}
+
+\subsection{Formularios y Filtros}
+
+Estilos para formularios de entrada con componentes Bootstrap personalizados. Implementa estilos para filtros de búsqueda, paginación, y elementos de formulario complejos. Define layouts responsivos para formularios de subida de archivos.
+
+\begin{csscode}
+.filter-form {
+    background-color: #f1f1f1;
+    padding: 15px;
+    border-radius: 5px;
+    margin-bottom: 20px;
+}
+\end{csscode}
+
+\end{document}
